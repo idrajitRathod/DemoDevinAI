@@ -1,24 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../blocs/auth/auth_bloc.dart';
+import '../blocs/dashboard/dashboard_bloc.dart';
+import '../models/dashboard_data.dart';
+import '../models/user_model.dart';
 import 'login_screen.dart';
 
-class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key, required this.userEmail});
+class DashboardScreen extends StatelessWidget {
+  const DashboardScreen({super.key, required this.user});
 
-  final String userEmail;
+  final UserModel user;
 
   @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+  Widget build(BuildContext context) {
+    return BlocListener<AuthBloc, AuthState>(
+      listener: (context, state) {
+        if (state is AuthInitial) {
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(builder: (_) => const LoginScreen()),
+            (_) => false,
+          );
+        }
+      },
+      child: _DashboardView(user: user),
+    );
+  }
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  int _selectedIndex = 0;
+class _DashboardView extends StatelessWidget {
+  const _DashboardView({required this.user});
 
-  void _onItemTapped(int index) {
-    setState(() => _selectedIndex = index);
-  }
+  final UserModel user;
 
-  void _handleLogout() {
+  void _handleLogout(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -32,11 +48,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                (_) => false,
-              );
+              context.read<AuthBloc>().add(const LogoutRequested());
             },
             child: const Text('Logout'),
           ),
@@ -49,49 +61,107 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Dashboard'),
-        backgroundColor: theme.colorScheme.inversePrimary,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Logout',
-            onPressed: _handleLogout,
+    return BlocBuilder<DashboardBloc, DashboardState>(
+      builder: (context, state) {
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Dashboard'),
+            backgroundColor: theme.colorScheme.inversePrimary,
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Refresh',
+                onPressed: () => context
+                    .read<DashboardBloc>()
+                    .add(const DashboardDataRequested()),
+              ),
+              IconButton(
+                icon: const Icon(Icons.logout),
+                tooltip: 'Logout',
+                onPressed: () => _handleLogout(context),
+              ),
+            ],
           ),
-        ],
-      ),
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: [
-          _HomeTab(userEmail: widget.userEmail, theme: theme),
-          const _ActivityTab(),
-          _ProfileTab(userEmail: widget.userEmail, theme: theme),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: _onItemTapped,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            label: 'Activity',
+          body: _buildBody(context, state, theme),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: state.selectedTab,
+            onDestinationSelected: (index) => context
+                .read<DashboardBloc>()
+                .add(DashboardTabChanged(tabIndex: index)),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                label: 'Home',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.bar_chart_outlined),
+                label: 'Activity',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.person_outlined),
+                label: 'Profile',
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outlined),
-            label: 'Profile',
-          ),
-        ],
-      ),
+        );
+      },
     );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    DashboardState state,
+    ThemeData theme,
+  ) {
+    if (state is DashboardLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (state is DashboardError) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline, size: 64, color: theme.colorScheme.error),
+            const SizedBox(height: 16),
+            Text(state.message, style: theme.textTheme.bodyLarge),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => context
+                  .read<DashboardBloc>()
+                  .add(const DashboardDataRequested()),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (state is DashboardLoaded) {
+      return IndexedStack(
+        index: state.selectedTab,
+        children: [
+          _HomeTab(user: user, data: state.data, theme: theme),
+          _ActivityTab(activities: state.data.activities),
+          _ProfileTab(user: user, theme: theme),
+        ],
+      );
+    }
+
+    return const Center(child: CircularProgressIndicator());
   }
 }
 
 class _HomeTab extends StatelessWidget {
-  const _HomeTab({required this.userEmail, required this.theme});
+  const _HomeTab({
+    required this.user,
+    required this.data,
+    required this.theme,
+  });
 
-  final String userEmail;
+  final UserModel user;
+  final DashboardData data;
   final ThemeData theme;
 
   @override
@@ -121,13 +191,13 @@ class _HomeTab extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Hello!',
+                          'Hello, ${user.name}!',
                           style: theme.textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         Text(
-                          userEmail,
+                          user.email,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -153,29 +223,29 @@ class _HomeTab extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
-            children: const [
+            children: [
               _StatCard(
                 icon: Icons.task_alt,
                 label: 'Tasks',
-                value: '12',
+                value: '${data.taskCount}',
                 color: Colors.blue,
               ),
               _StatCard(
                 icon: Icons.message_outlined,
                 label: 'Messages',
-                value: '5',
+                value: '${data.messageCount}',
                 color: Colors.green,
               ),
               _StatCard(
                 icon: Icons.notifications_outlined,
                 label: 'Alerts',
-                value: '3',
+                value: '${data.alertCount}',
                 color: Colors.orange,
               ),
               _StatCard(
                 icon: Icons.star_outline,
                 label: 'Points',
-                value: '280',
+                value: '${data.points}',
                 color: Colors.purple,
               ),
             ],
@@ -188,21 +258,8 @@ class _HomeTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          ..._recentActivities.map(
-            (activity) => Card(
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: activity.color.withValues(alpha: 0.1),
-                  child: Icon(activity.icon, color: activity.color),
-                ),
-                title: Text(activity.title),
-                subtitle: Text(activity.subtitle),
-                trailing: Text(
-                  activity.time,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ),
+          ...data.activities.map(
+            (activity) => _ActivityCard(activity: activity),
           ),
         ],
       ),
@@ -253,30 +310,64 @@ class _StatCard extends StatelessWidget {
   }
 }
 
-class _ActivityTab extends StatelessWidget {
-  const _ActivityTab();
+class _ActivityCard extends StatelessWidget {
+  const _ActivityCard({required this.activity});
+
+  final Activity activity;
+
+  IconData get _icon => switch (activity.type) {
+        ActivityType.completed => Icons.check_circle_outline,
+        ActivityType.message => Icons.message_outlined,
+        ActivityType.alert => Icons.warning_amber_outlined,
+        ActivityType.achievement => Icons.star_outline,
+        ActivityType.info => Icons.info_outline,
+      };
+
+  Color get _color => switch (activity.type) {
+        ActivityType.completed => Colors.green,
+        ActivityType.message => Colors.blue,
+        ActivityType.alert => Colors.orange,
+        ActivityType.achievement => Colors.purple,
+        ActivityType.info => Colors.grey,
+      };
 
   @override
   Widget build(BuildContext context) {
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: _color.withValues(alpha: 0.1),
+          child: Icon(_icon, color: _color),
+        ),
+        title: Text(activity.title),
+        subtitle: Text(activity.subtitle),
+        trailing: Text(
+          activity.time,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityTab extends StatelessWidget {
+  const _ActivityTab({required this.activities});
+
+  final List<Activity> activities;
+
+  @override
+  Widget build(BuildContext context) {
+    if (activities.isEmpty) {
+      return const Center(child: Text('No activities yet'));
+    }
+
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: _recentActivities.length,
+      itemCount: activities.length,
       itemBuilder: (context, index) {
-        final activity = _recentActivities[index];
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: activity.color.withValues(alpha: 0.1),
-              child: Icon(activity.icon, color: activity.color),
-            ),
-            title: Text(activity.title),
-            subtitle: Text(activity.subtitle),
-            trailing: Text(
-              activity.time,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _ActivityCard(activity: activities[index]),
         );
       },
     );
@@ -284,9 +375,9 @@ class _ActivityTab extends StatelessWidget {
 }
 
 class _ProfileTab extends StatelessWidget {
-  const _ProfileTab({required this.userEmail, required this.theme});
+  const _ProfileTab({required this.user, required this.theme});
 
-  final String userEmail;
+  final UserModel user;
   final ThemeData theme;
 
   @override
@@ -306,7 +397,14 @@ class _ProfileTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Text(userEmail, style: theme.textTheme.titleMedium),
+          Text(user.name, style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            user.email,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
           const SizedBox(height: 32),
           _profileTile(Icons.person_outlined, 'Edit Profile'),
           _profileTile(Icons.settings_outlined, 'Settings'),
@@ -329,50 +427,3 @@ class _ProfileTab extends StatelessWidget {
     );
   }
 }
-
-class _Activity {
-  const _Activity({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.time,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final String time;
-  final Color color;
-}
-
-const _recentActivities = [
-  _Activity(
-    icon: Icons.check_circle_outline,
-    title: 'Task Completed',
-    subtitle: 'Design review finished',
-    time: '2h ago',
-    color: Colors.green,
-  ),
-  _Activity(
-    icon: Icons.message_outlined,
-    title: 'New Message',
-    subtitle: 'From team lead',
-    time: '4h ago',
-    color: Colors.blue,
-  ),
-  _Activity(
-    icon: Icons.warning_amber_outlined,
-    title: 'Alert',
-    subtitle: 'Server usage at 85%',
-    time: '6h ago',
-    color: Colors.orange,
-  ),
-  _Activity(
-    icon: Icons.star_outline,
-    title: 'Achievement',
-    subtitle: 'Earned 50 points',
-    time: '1d ago',
-    color: Colors.purple,
-  ),
-];
